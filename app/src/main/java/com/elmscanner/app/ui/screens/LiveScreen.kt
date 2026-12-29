@@ -57,7 +57,7 @@ import com.elmscanner.app.MainViewModel
 import com.elmscanner.app.obd.PidDef
 import com.elmscanner.app.obd.Pids
 import com.elmscanner.app.ui.Bad
-import com.elmscanner.app.ui.Gauge
+import com.elmscanner.app.ui.LiveGauge
 import com.elmscanner.app.ui.Good
 import com.elmscanner.app.ui.NotConnected
 import com.elmscanner.app.ui.Sparkline
@@ -119,8 +119,7 @@ fun LiveScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenDash: () -> 
             0 -> LazyVerticalGrid(GridCells.Adaptive(160.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(defs, key = { it.pid }) { d ->
-                    val v = live.values[d.pid]
-                    Gauge(d.shortName, v, d.min, d.max, d.unit, v?.let { d.format(it) } ?: "--")
+                    LiveGauge(d, live.values[d.pid], live.minMax[d.pid], settings.dashMaxRpm, settings.dashMaxSpeed)
                 }
             }
             1 -> LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
