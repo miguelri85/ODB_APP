@@ -19,5 +19,9 @@ gradlew.bat testDebugUnitTest  # tests (incluye flujo completo contra el simulad
 ```
 Requiere JDK 17 y Android SDK 35 (`local.properties` -> `sdk.dir`).
 
+Los APK de prueba se firman con la clave fija `app/debug.keystore` (contraseña `android`), así salen
+iguales en cualquier PC y una versión nueva se instala encima de la anterior sin desinstalar.
+Es sólo para pruebas: para publicar en Play Store hay que usar una clave privada propia.
+
 ## Limitaciones
 Sólo OBD-II genérico (SAE J1979). Los datos propietarios del fabricante (ABS, airbag, BCM, códigos P1xxx extendidos) necesitan protocolos específicos de cada marca.

@@ -16,6 +16,18 @@ android {
         versionName = "1.2"
     }
 
+    // Clave fija para las versiones de prueba: el APK sale firmado igual en cualquier PC,
+    // así una versión nueva se instala encima de la anterior sin desinstalar.
+    // NO usar para publicar en Play Store (para eso hace falta una clave privada propia).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

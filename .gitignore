@@ -12,4 +12,5 @@
 .kotlin/
 *.apk
 *.keystore
+!/app/debug.keystore
 *.jks
