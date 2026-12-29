@@ -58,24 +58,23 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.elmscanner.app.ConnState
 import com.elmscanner.app.MainViewModel
+import com.elmscanner.app.ui.DialPalette.Amber
+import com.elmscanner.app.ui.DialPalette.Blue
+import com.elmscanner.app.ui.DialPalette.ColdBlue
+import com.elmscanner.app.ui.DialPalette.Cyan
+import com.elmscanner.app.ui.DialPalette.Dim
+import com.elmscanner.app.ui.DialPalette.Ink
+import com.elmscanner.app.ui.DialPalette.Red
+import com.elmscanner.app.ui.DialPalette.Violet
+import com.elmscanner.app.ui.drawDial
+import com.elmscanner.app.ui.polar
+import com.elmscanner.app.ui.text
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
-
-// Paleta del tablero (siempre oscuro, como un tablero real de noche)
-private val DashBg = Color(0xFF05070A)
-private val Cyan = Color(0xFF00E5FF)
-private val Blue = Color(0xFF448AFF)
-private val Violet = Color(0xFF7C4DFF)
-private val Amber = Color(0xFFFFAB00)
-private val Red = Color(0xFFFF1744)
-private val Needle = Color(0xFFFF5722)
-private val Ink = Color(0xFFECEFF1)
-private val Dim = Color(0xFF8A96A3)
-private val ColdBlue = Color(0xFF40C4FF)
 
 /** Datos a dibujar. Los null significan "no disponible" (el vehículo no lo informa o no hay conexión). */
 internal data class DashData(
@@ -153,7 +152,7 @@ fun DashboardScreen(vm: MainViewModel, onClose: () -> Unit, onOpenSettings: () -
     var confirmReset by remember { mutableStateOf(false) }
     val measurer = rememberTextMeasurer(cacheSize = 96)
 
-    Box(Modifier.fillMaxSize().background(DashBg)) {
+    Box(Modifier.fillMaxSize().background(com.elmscanner.app.ui.DialPalette.Bg)) {
         Canvas(Modifier.fillMaxSize()) { drawCluster(data, measurer) }
 
         IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
@@ -193,34 +192,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 // ====================================================================== Dibujo
 
-/** Ángulo (grados, 0 = derecha, sentido horario) para una fracción 0..1 de una escala de 270°. */
-private fun angleOf(frac: Float) = 135f + 270f * frac.coerceIn(0f, 1f)
-
-private fun polar(c: Offset, r: Float, deg: Float): Offset {
-    val a = Math.toRadians(deg.toDouble())
-    return Offset(c.x + r * cos(a).toFloat(), c.y + r * sin(a).toFloat())
-}
-
-private fun DrawScope.text(
-    m: TextMeasurer, s: String, at: Offset, px: Float, color: Color,
-    weight: FontWeight = FontWeight.Normal, spacingPx: Float = 0f,
-) {
-    val style = TextStyle(
-        color = color,
-        fontSize = px.toSp(),
-        fontWeight = weight,
-        letterSpacing = spacingPx.toSp(),
-        fontFeatureSettings = "tnum",
-    )
-    val l = m.measure(s, style)
-    drawText(l, topLeft = Offset(at.x - l.size.width / 2f, at.y - l.size.height / 2f))
-}
-
 internal fun DrawScope.drawCluster(d: DashData, m: TextMeasurer) {
     val w = size.width
     val h = size.height
     // Fondo con un leve resplandor central
-    drawRect(Brush.radialGradient(listOf(Color(0xFF141B25), DashBg), Offset(w / 2, h * 0.55f), w * 0.6f))
+    drawRect(Brush.radialGradient(listOf(Color(0xFF141B25), com.elmscanner.app.ui.DialPalette.Bg), Offset(w / 2, h * 0.55f), w * 0.6f))
 
     val r = minOf(h * 0.42f, w * 0.185f)
     val cy = h * 0.53f
@@ -314,78 +290,6 @@ private fun DrawScope.divider(cx: Float, y: Float, width: Float) {
         Brush.horizontalGradient(listOf(Color.Transparent, Color(0x40FFFFFF), Color.Transparent), cx - width / 2, cx + width / 2),
         Offset(cx - width / 2, y), Offset(cx + width / 2, y), strokeWidth = 1.dp.toPx(),
     )
-}
-
-/** Esfera principal: escala de 270°, arco de valor con degradé y resplandor, marcas, números y aguja. */
-private fun DrawScope.drawDial(
-    m: TextMeasurer,
-    c: Offset,
-    r: Float,
-    value: Float?,
-    max: Float,
-    colors: Array<Pair<Float, Color>>,
-    majorStep: Float,
-    minorStep: Float,
-    label: (Float) -> String,
-    redFrom: Float?,
-) {
-    // Esfera y bisel
-    drawCircle(Brush.radialGradient(listOf(Color(0xFF121821), Color(0xFF06080B)), c, r * 1.02f), r * 1.02f, c)
-    drawCircle(
-        Brush.verticalGradient(listOf(Color(0xFF3A4656), Color(0xFF10151C)), c.y - r, c.y + r),
-        r * 1.02f, c, style = Stroke(r * 0.022f),
-    )
-    drawCircle(Color(0x0DFFFFFF), r * 0.62f, c, style = Stroke(1.dp.toPx()))
-
-    val arcR = r * 0.83f
-    val arcW = r * 0.07f
-    val tl = Offset(c.x - arcR, c.y - arcR)
-    val sz = Size(arcR * 2, arcR * 2)
-
-    // Pista
-    drawArc(Color(0x14FFFFFF), 135f, 270f, false, tl, sz, style = Stroke(arcW))
-    // Zona roja
-    redFrom?.let {
-        val rr = r * 0.955f
-        drawArc(Red.copy(alpha = 0.85f), angleOf(it), 270f * (1 - it), false,
-            Offset(c.x - rr, c.y - rr), Size(rr * 2, rr * 2), style = Stroke(r * 0.03f))
-    }
-    // Arco de valor con degradé (se rota para que el degradé empiece en el 0 de la escala)
-    val frac = ((value ?: 0f) / max).coerceIn(0f, 1f)
-    if (value != null && frac > 0.002f) {
-        val brush = Brush.sweepGradient(*colors, center = c)
-        rotate(135f, c) {
-            for ((wMul, alpha) in listOf(3.2f to 0.06f, 2.2f to 0.10f, 1.5f to 0.16f)) {
-                drawArc(brush, 0f, 270f * frac, false, tl, sz, alpha = alpha, style = Stroke(arcW * wMul))
-            }
-            drawArc(brush, 0f, 270f * frac, false, tl, sz, style = Stroke(arcW))
-        }
-    }
-
-    // Marcas y números
-    var v = 0f
-    while (v <= max + 0.01f) {
-        val f = v / max
-        val a = angleOf(f)
-        val major = (v % majorStep) < 0.01f || (majorStep - v % majorStep) < 0.01f
-        val inRed = redFrom != null && f >= redFrom
-        val col = if (inRed) Red else if (major) Ink.copy(alpha = 0.9f) else Ink.copy(alpha = 0.4f)
-        val r1 = r * 0.97f
-        val r2 = if (major) r * 0.88f else r * 0.925f
-        drawLine(col, polar(c, r1, a), polar(c, r2, a), strokeWidth = if (major) r * 0.018f else r * 0.009f, cap = StrokeCap.Round)
-        if (major) text(m, label(v), polar(c, r * 0.70f, a), r * 0.095f, if (inRed) Red else Ink.copy(alpha = 0.85f))
-        v += minorStep
-    }
-
-    // Aguja (sólo en el anillo exterior, para dejar libre el centro con los dígitos)
-    if (value != null) {
-        val a = angleOf(frac)
-        val p1 = polar(c, r * 0.76f, a)
-        val p2 = polar(c, r * 1.0f, a)
-        drawLine(Needle.copy(alpha = 0.25f), p1, p2, strokeWidth = r * 0.07f, cap = StrokeCap.Round)
-        drawLine(Needle, p1, p2, strokeWidth = r * 0.024f, cap = StrokeCap.Round)
-        drawLine(Color.White, polar(c, r * 0.90f, a), p2, strokeWidth = r * 0.012f, cap = StrokeCap.Round)
-    }
 }
 
 /** Sub-escala en el hueco inferior de la esfera (temperatura o combustible), de izquierda a derecha. */

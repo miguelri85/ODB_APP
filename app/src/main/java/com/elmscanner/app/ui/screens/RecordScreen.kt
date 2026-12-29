@@ -30,9 +30,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -46,8 +51,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,10 +85,16 @@ import com.elmscanner.app.log.RecordingInfo
 import com.elmscanner.app.obd.Pids
 import com.elmscanner.app.ui.Bad
 import com.elmscanner.app.ui.SectionTitle
+import com.elmscanner.app.ui.ShareTarget
+import com.elmscanner.app.ui.StorageTarget
+import com.elmscanner.app.ui.copyToTree
 import com.elmscanner.app.ui.copyToUri
 import com.elmscanner.app.ui.formatDuration
 import com.elmscanner.app.ui.formatSize
+import com.elmscanner.app.ui.launchSafely
+import com.elmscanner.app.ui.saveToStorage
 import com.elmscanner.app.ui.shareFile
+import com.elmscanner.app.ui.storageTargets
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -97,17 +112,28 @@ fun RecordScreen(vm: MainViewModel) {
     var note by rememberSaveable { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<RecordingInfo?>(null) }
-    var toSave by remember { mutableStateOf<File?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
+    var sendFor by remember { mutableStateOf<RecordingInfo?>(null) }
+    // Rutas de los archivos a guardar: sobreviven si Android recrea la pantalla mientras está abierto el selector
+    var saveDialog by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    var pending by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
 
     // El permiso de notificaciones sólo hace visible el aviso "Grabando"; se graba igual si se niega
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         vm.startRecording(note)
     }
-    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        val f = toSave
+    val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val f = pending.firstOrNull()?.let(::File)
         if (uri != null && f != null) scope.launch {
-            info = if (copyToUri(ctx, f, uri)) "Archivo guardado en el teléfono" else "No se pudo guardar el archivo"
+            info = if (copyToUri(ctx, f, uri)) "Archivo guardado: ${f.name}" else "No se pudo guardar el archivo"
+        }
+    }
+    val openTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val files = pending.map(::File)
+        if (tree != null && files.isNotEmpty()) scope.launch {
+            val n = copyToTree(ctx, files, tree)
+            info = if (n == files.size) "Se guardaron $n archivos en la carpeta elegida"
+            else "Se guardaron $n de ${files.size} archivos (revisa que la memoria tenga espacio y no esté protegida)"
         }
     }
 
@@ -149,7 +175,15 @@ fun RecordScreen(vm: MainViewModel) {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
 
-        SectionTitle("Grabaciones guardadas (${recordings.size})")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("Grabaciones guardadas (${recordings.size})", Modifier.weight(1f))
+            val saveable = recordings.filterNot { rec.active && rec.file == it.file }
+            if (saveable.size > 1) {
+                TextButton(onClick = { saveDialog = saveable.map { it.file.path } }) {
+                    Icon(Icons.Default.Download, null); Spacer(Modifier.width(4.dp)); Text("Guardar todas")
+                }
+            }
+        }
         if (recordings.isEmpty()) {
             Text("Todavía no hay grabaciones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -157,16 +191,8 @@ fun RecordScreen(vm: MainViewModel) {
             RecordingCard(
                 r = r,
                 busy = rec.active && rec.file == r.file,
-                onShare = {
-                    shareFile(
-                        ctx, r.file,
-                        subject = "Registro de diagnóstico OBD - ${r.title}",
-                        body = "Registro de datos del vehículo grabado con ELM Scanner (archivo CSV: se abre con Excel, " +
-                            "Google Sheets o LibreOffice)." + (r.note?.let { "\nNota: $it" } ?: "") +
-                            (r.durationS?.let { "\nDuración: ${formatDuration(it)}" } ?: ""),
-                    )
-                },
-                onSave = { toSave = r.file; saveLauncher.launch(r.file.name) },
+                onShare = { sendFor = r },
+                onSave = { saveDialog = listOf(r.file.path) },
                 onDelete = { toDelete = r },
             )
         }
@@ -180,6 +206,50 @@ fun RecordScreen(vm: MainViewModel) {
         onDismiss = { showPicker = false },
         onApply = { vm.setRecordPids(it); showPicker = false },
     )
+
+    sendFor?.let { r ->
+        SendDialog(
+            onDismiss = { sendFor = null },
+            onPick = { target ->
+                sendFor = null
+                info = shareFile(
+                    ctx, r.file,
+                    subject = "Registro de diagnóstico OBD - ${r.title}",
+                    body = "Registro de datos del vehículo grabado con ELM Scanner (archivo CSV: se abre con Excel, " +
+                        "Google Sheets o LibreOffice)." + (r.note?.let { "\nNota: $it" } ?: "") +
+                        (r.durationS?.let { "\nDuración: ${formatDuration(it)}" } ?: ""),
+                    target = target,
+                )
+            },
+        )
+    }
+
+    saveDialog?.let { paths ->
+        val files = paths.map(::File).filter { it.exists() }
+        SaveDialog(
+            count = files.size,
+            onDismiss = { saveDialog = null },
+            onStorage = { target ->
+                saveDialog = null
+                scope.launch {
+                    val n = saveToStorage(ctx, files, target)
+                    info = when {
+                        n == 0 -> "No se pudo guardar en ${target.label}. Revisa que la memoria esté conectada, " +
+                            "tenga espacio y no esté protegida contra escritura."
+                        n < files.size -> "Se guardaron $n de ${files.size} archivos en ${target.label} › ${target.folderHint}"
+                        files.size == 1 -> "Guardado en ${target.label} › ${target.folderHint}/${files[0].name}"
+                        else -> "Se guardaron $n archivos en ${target.label} › ${target.folderHint}"
+                    }
+                }
+            },
+            onChooser = {
+                saveDialog = null
+                pending = files.map { it.path }
+                info = if (files.size == 1) launchSafely { createDoc.launch(files[0].name) }
+                else launchSafely { openTree.launch(null) }
+            },
+        )
+    }
 
     toDelete?.let { r ->
         AlertDialog(
@@ -330,7 +400,7 @@ private fun RecordingCard(r: RecordingInfo, busy: Boolean, onShare: () -> Unit, 
             r.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onShare, enabled = !busy) {
-                    Icon(Icons.Default.Share, null); Spacer(Modifier.width(4.dp)); Text("Enviar")
+                    Icon(Icons.AutoMirrored.Filled.Send, null); Spacer(Modifier.width(4.dp)); Text("Enviar")
                 }
                 TextButton(onClick = onSave, enabled = !busy) {
                     Icon(Icons.Default.Download, null); Spacer(Modifier.width(4.dp)); Text("Guardar")
@@ -340,4 +410,74 @@ private fun RecordingCard(r: RecordingInfo, busy: Boolean, onShare: () -> Unit, 
             }
         }
     }
+}
+
+@Composable
+private fun Option(icon: ImageVector, title: String, subtitle: String?, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+        supportingContent = subtitle?.let { { Text(it, style = MaterialTheme.typography.bodySmall) } },
+        leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun SendDialog(onDismiss: () -> Unit, onPick: (ShareTarget) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Enviar registro") },
+        text = {
+            Column {
+                Option(Icons.AutoMirrored.Filled.Chat, "WhatsApp", "Se adjunta el archivo CSV") { onPick(ShareTarget.WHATSAPP) }
+                Option(Icons.Default.Email, "Mail", "Gmail, Outlook u otra app de correo") { onPick(ShareTarget.EMAIL) }
+                Option(Icons.AutoMirrored.Filled.Send, "Otras apps", "Drive, Telegram, Bluetooth…") { onPick(ShareTarget.OTHER) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun SaveDialog(count: Int, onDismiss: () -> Unit, onStorage: (StorageTarget) -> Unit, onChooser: () -> Unit) {
+    val ctx = LocalContext.current
+    // Se vuelve a buscar cada 2 s: si conectas el pendrive con el diálogo abierto, aparece solo
+    var targets by remember { mutableStateOf(storageTargets(ctx)) }
+    LaunchedEffect(Unit) { while (true) { delay(2000); targets = storageTargets(ctx) } }
+    val removable = targets.filter { it.removable }
+    val internal = targets.filterNot { it.removable }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (count == 1) "Guardar registro" else "Guardar $count registros") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                removable.forEach { t ->
+                    Option(Icons.Default.Usb, t.label, "Carpeta ${t.folderHint}") { onStorage(t) }
+                }
+                if (removable.isEmpty()) {
+                    Text(
+                        "No se detecta ninguna memoria USB. Conéctala (en el teléfono, con un adaptador OTG) y " +
+                            "aparecerá aquí. Si no aparece, usa \"Elegir ubicación\": ahí también se ven los pendrives.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                internal.forEach { t ->
+                    Option(Icons.Default.PhoneAndroid, t.label, "Carpeta ${t.folderHint}") { onStorage(t) }
+                }
+                Option(
+                    Icons.Default.FolderOpen,
+                    "Elegir ubicación…",
+                    if (count == 1) "Pendrive, teléfono, Drive u otra carpeta" else "Elige la carpeta (p. ej. el pendrive)",
+                    onChooser,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
